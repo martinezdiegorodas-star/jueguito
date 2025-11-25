@@ -1,0 +1,1482 @@
+<!doctype html>
+<!--
+NeoVelocity (Prototipo HTML5)
+- Juego de carreras top-down (local 2 jugadores)
+- Controles:
+  Player 1: W A S D = mover, Space = boost, Q = skill (EMP)
+  Player 2: Arrow keys = mover, Enter = boost, / = skill (slash key)
+- Objetivos:
+  - Completar vueltas (lapsToComplete)
+  - Gana quien termine todas las vueltas primero
+  - Mejores tiempos guardados por pista en localStorage
+- Nota: es un prototipo para usar como base. Para añadir más jugadores, pistas o físicas, modifica el array players.
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>NeoVelocity — Prototipo</title>
+<style>
+  :root{
+    --bg:#05030a;
+    --panel:#071022cc;
+    --neon1:#33e0ff;
+    --neon2:#b85cff;
+    --accent:#00ffe1;
+    --text:#cfefff;
+    --muted:#98b3c9;
+  }
+  html,body{height:100%;margin:0;font-family:Inter,Arial,Helvetica,sans-serif;background:linear-gradient(180deg,#02020a, #050320);}
+  #container{display:grid;grid-template-columns: 1fr 340px; gap:18px; padding:18px; height:100vh; box-sizing:border-box;}
+  canvas{width:100%;height:100%;background:
+    linear-gradient(180deg, rgba(10,12,20,0.7), rgba(4,6,10,0.9));
+    display:block;border-radius:12px; box-shadow:0 8px 30px rgba(0,0,0,0.7);border:1px solid rgba(255,255,255,0.03);}
+  .panel{background:var(--panel); padding:14px; border-radius:12px; color:var(--text); box-shadow:inset 0 1px 0 rgba(255,255,255,0.02);}
+  h1{margin:4px 0 10px 0;font-size:20px;color:var(--neon1);letter-spacing:0.6px}
+  .section{margin-bottom:12px}
+  .small{font-size:13px;color:var(--muted)}
+  .hud-row{display:flex;justify-content:space-between;align-items:center;margin:6px 0;padding:8px;border-radius:8px;background:linear-gradient(90deg, rgba(255,255,255,0.01), rgba(0,0,0,0.03)); border:1px solid rgba(255,255,255,0.02)}
+  .btn{background:transparent;border:1px solid rgba(255,255,255,0.05);padding:8px 10px;border-radius:8px;color:var(--text);cursor:pointer}
+  .neon{color:var(--neon2);text-shadow:0 0 8px rgba(184,92,255,0.3)}
+  #leaderboard{white-space:pre-wrap; font-family:monospace; font-size:13px}
+  .controls{font-size:13px;color:var(--muted);line-height:1.6}
+  footer{font-size:12px;color:var(--muted);margin-top:8px}
+  .score-pill{padding:6px 8px;border-radius:999px;background:linear-gradient(90deg, rgba(255,255,255,0.02), rgba(0,0,0,0.03));border:1px solid rgba(255,255,255,0.02)}
+</style>
+</head>
+<body>
+<div id="container">
+  <canvas id="game"></canvas>
+
+  <div class="panel">
+    <h1>NeoVelocity — Prototype</h1>
+
+    <div class="section">
+      <div class="hud-row">
+        <div>
+          <div class="small">Lap</div>
+          <div id="lapInfo" class="neon">—</div>
+        </div>
+        <div>
+          <div class="small">Time (since start)</div>
+          <div id="raceTime">0.00 s</div>
+        </div>
+      </div>
+
+      <div class="hud-row">
+        <div>
+          <div class="small">Player 1</div>
+          <div id="p1info" class="neon">—</div>
+        </div>
+        <div>
+          <div class="small">Player 2</div>
+          <div id="p2info" class="neon">—</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="small">Leaderboard / Récords</div>
+      <div id="leaderboard" style="min-height:100px;margin-top:8px;background:linear-gradient(180deg,rgba(0,0,0,0.08),transparent);padding:8px;border-radius:8px"></div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button class="btn" id="restartBtn">Reiniciar carrera</button>
+        <button class="btn" id="resetRecords">Reset records</button>
+      </div>
+    </div>
+
+    <div class="section controls">
+      <div><strong>Controles</strong></div>
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <div style="flex:1">
+          <div class="small">Player 1</div>
+          W A S D — mover<br>
+          Space — boost<br>
+          Q — skill (EMP)
+        </div>
+        <div style="flex:1">
+          <div class="small">Player 2</div>
+          ← ↑ → ↓ — mover<br>
+          Enter — boost<br>
+          / — skill (EMP)
+        </div>
+      </div>
+    </div>
+
+    <footer>Prototipo — Guarda récords en tu navegador (localStorage).</footer>
+  </div>
+</div>
+
+<script>
+/* =========================
+   NeoVelocity - Prototipo JS
+   Top-down 2D racing, local
+   ========================= */
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let W, H;
+function resize(){ W = canvas.width = canvas.clientWidth * devicePixelRatio; H = canvas.height = canvas.clientHeight * devicePixelRatio; ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);}
+window.addEventListener('resize', resize);
+resize();
+
+/* --- Configuración de pista --- */
+const lapsToComplete = 3;
+const track = {
+  // simple rectangular track with inner obstacle; coordinates in screen pixels
+  bounds: { x: 40, y: 40, w: 760, h: 520 },
+  inner: { x: 220, y: 160, w: 320, h: 240 },
+  finishLine: { x: 780, y: 280, w: 6, h: 120 }, // vertical finish line at right
+  checkpoints: [
+    // we will force players to cross checkpoints in order: start->top->left->bottom->finish
+    { x: 440, y: 48, w: 160, h: 6 },  // top
+    { x: 48, y: 280, w: 6, h: 160 },  // left
+    { x: 440, y: 552, w: 160, h: 6 }  // bottom
+  ]
+};
+
+/* --- Jugadores --- */
+const players = [
+  {
+    name: 'Player 1',
+    color: '#33e0ff',
+    x: track.bounds.x + 120, y: track.bounds.y + track.bounds.h/2,
+    angle: 0,
+    w: 18, h: 10,
+    speed: 0,
+    maxSpeed: 260,
+    accel: 420,
+    brake: 520,
+    turnSpeed: 210, // degrees per second
+    controls: { forward:'KeyW', back:'KeyS', left:'KeyA', right:'KeyD', boost:'Space', skill:'KeyQ' },
+    boostReady: true, boosting:false, boostTimer:0, boostCooldown:3, boostDuration:0.35,
+    lapsDone:0, nextCheckpoint:0, lapStart:0, bestLap: Number.POSITIVE_INFINITY, totalTime:0, score:0
+  },
+  {
+    name: 'Player 2',
+    color: '#b85cff',
+    x: track.bounds.x + 80, y: track.bounds.y + track.bounds.h/2 + 40,
+    angle: 0,
+    w: 18, h: 10,
+    speed: 0,
+    maxSpeed: 260,
+    accel: 420,
+    brake: 520,
+    turnSpeed: 210,
+    controls: { forward:'ArrowUp', back:'ArrowDown', left:'ArrowLeft', right:'ArrowRight', boost:'Enter', skill:'Slash' },
+    boostReady: true, boosting:false, boostTimer:0, boostCooldown:3, boostDuration:0.35,
+    lapsDone:0, nextCheckpoint:0, lapStart:0, bestLap: Number.POSITIVE_INFINITY, totalTime:0, score:0
+  }
+];
+
+let keys = {};
+window.addEventListener('keydown', e => { keys[e.code] = true; /* treat Slash as 'Slash' code on some browsers */ if(e.key === '/') keys['Slash'] = true; });
+window.addEventListener('keyup', e => { keys[e.code] = false; if(e.key === '/') keys['Slash'] = false; });
+
+/* Race state */
+let running = false;
+let raceStartTime = 0;
+let finishOrder = [];
+let leaderboardEl = document.getElementById('leaderboard');
+const lapInfoEl = document.getElementById('lapInfo');
+const raceTimeEl = document.getElementById('raceTime');
+const p1info = document.getElementById('p1info');
+const p2info = document.getElementById('p2info');
+
+function startRace(){
+  // reset players
+  for(let i=0;i<players.length;i++){
+    const p = players[i];
+    p.lapsDone = 0;
+    p.nextCheckpoint = 0;
+    p.lapStart = performance.now();
+    p.bestLap = Number.POSITIVE_INFINITY;
+    p.totalTime = 0;
+    p.score = 0;
+    p.speed = 0;
+    p.boostReady = true;
+    p.boosting = false;
+    // position them at start line with small offset
+    p.x = track.bounds.x + 120; p.y = track.bounds.y + track.bounds.h/2 + i*28;
+    p.angle = 0;
+  }
+  finishOrder = [];
+  running = true;
+  raceStartTime = performance.now();
+  lapInfoEl.textContent = `0 / ${lapsToComplete}`;
+  updateLeaderboardDisplay();
+}
+
+/* Records (localStorage) */
+const STORAGE_KEY = 'neo_velocity_best_times_v1';
+function loadRecords(){ try{ const raw=localStorage.getItem(STORAGE_KEY); return raw? JSON.parse(raw):[]; }catch(e){return[];} }
+function saveRecord(entry){ const a=loadRecords(); a.push(entry); a.sort((x,y)=>x.time-y.time); if(a.length>10) a.length=10; localStorage.setItem(STORAGE_KEY, JSON.stringify(a)); updateLeaderboardDisplay(); }
+function clearRecords(){ localStorage.removeItem(STORAGE_KEY); updateLeaderboardDisplay(); }
+
+function updateLeaderboardDisplay(){
+  const recs = loadRecords();
+  if(recs.length===0) leaderboardEl.textContent = 'Sin records todavía. Sé el primero!';
+  else{
+    let s = 'TOP RECORDS\n';
+    for(let i=0;i<recs.length;i++){
+      const r=recs[i];
+      s += `${i+1}. ${r.name.padEnd(9, ' ')} | Time: ${ (r.time/1000).toFixed(2).padStart(6,' ') } s | Laps:${r.laps}\n`;
+    }
+    leaderboardEl.textContent = s;
+  }
+}
+
+/* Utility helpers */
+function rectIntersect(a,b){
+  return !(a.x+b.w < b.x || a.x > b.x + b.w || a.y + b.h < b.y || a.y > b.y + b.h);
+}
+
+/* Physics & gameplay loop */
+let last = performance.now();
+function loop(now){
+  const dt = Math.min(0.05, (now-last)/1000);
+  last = now;
+  update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+function update(dt){
+  if(!running) return;
+  const elapsed = performance.now() - raceStartTime;
+  raceTimeEl.textContent = (elapsed/1000).toFixed(2) + ' s';
+
+  // update players
+  for(let i=0;i<players.length;i++){
+    const p = players[i];
+
+    // controls
+    const forward = keys[p.controls.forward] ? 1 : 0;
+    const back = keys[p.controls.back] ? 1 : 0;
+    const left = keys[p.controls.left] ? 1 : 0;
+    const right = keys[p.controls.right] ? 1 : 0;
+    // acceleration/brake
+    if(forward) p.speed += p.accel * dt;
+    else if(back) p.speed -= p.brake * dt;
+    else p.speed -= p.accel * 0.6 * dt; // natural drag
+    // clamp
+    p.speed = Math.max(-60, Math.min(p.maxSpeed + (p.boosting?200:0), p.speed));
+
+    // turning (reduced when reversing)
+    const turnFactor = (p.speed < 0) ? -1 : 1;
+    if(left) p.angle -= p.turnSpeed * dt * Math.max(0.2, Math.abs(p.speed)/p.maxSpeed) * turnFactor;
+    if(right) p.angle += p.turnSpeed * dt * Math.max(0.2, Math.abs(p.speed)/p.maxSpeed) * turnFactor;
+
+    // boost activation
+    if(keys[p.controls.boost] && p.boostReady){
+      p.boosting = true; p.boostReady = false; p.boostTimer = p.boostDuration;
+    }
+    if(p.boosting){
+      p.boostTimer -= dt;
+      if(p.boostTimer <= 0){ p.boosting = false; p.boostTimer = 0; }
+    } else {
+      // cooldown tick
+      if(!p.boostReady){
+        p.boostCooldown = p.boostCooldown || 3;
+        p.boostCooldown -= dt;
+        if(p.boostCooldown <= 0){ p.boostReady = true; p.boostCooldown = 3; }
+      }
+    }
+
+    // skill (EMP) - simple area slow
+    if(keys[p.controls.skill]){
+      // one-time activation with cooldown: we'll check a flag stored
+      if(!p._skillCooldown || p._skillCooldown <= 0){
+        p._skillCooldown = 8; // seconds cooldown
+        activateEMP(p);
+      }
+    }
+    if(p._skillCooldown && p._skillCooldown > 0) p._skillCooldown -= dt;
+
+    // move
+    const rad = p.angle * Math.PI/180;
+    p.x += Math.cos(rad) * p.speed * dt;
+    p.y += Math.sin(rad) * p.speed * dt;
+
+    // Collision with track bounds (simple clamp to inner/outer)
+    // If outside outer bounds, push back inside and reduce speed
+    if(p.x < track.bounds.x) { p.x = track.bounds.x; p.speed *= 0.4; }
+    if(p.x > track.bounds.x + track.bounds.w) { p.x = track.bounds.x + track.bounds.w; p.speed *= 0.4; }
+    if(p.y < track.bounds.y) { p.y = track.bounds.y; p.speed *= 0.4; }
+    if(p.y > track.bounds.y + track.bounds.h) { p.y = track.bounds.y + track.bounds.h; p.speed *= 0.4; }
+    // avoid inner obstacle
+    const carRect = { x:p.x - p.w/2, y:p.y - p.h/2, w:p.w, h:p.h };
+    const innerRect = { x: track.inner.x, y:track.inner.y, w:track.inner.w, h:track.inner.h };
+    if(rectIntersect(carRect, innerRect)){
+      // simple repulse: push out in direction away from inner center
+      const cx = track.inner.x + track.inner.w/2, cy = track.inner.y + track.inner.h/2;
+      const dx = (p.x - cx), dy = (p.y - cy), dist = Math.hypot(dx,dy) || 1;
+      const push = 8;
+      p.x += (dx/dist) * push;
+      p.y += (dy/dist) * push;
+      p.speed *= 0.4;
+    }
+
+    // Checkpoint logic: require crossing in order
+    let cp = null;
+    if(p.nextCheckpoint < track.checkpoints.length){
+      cp = track.checkpoints[p.nextCheckpoint];
+      if(rectIntersect(carRect, cp)){
+        p.nextCheckpoint++;
+        p.score += 10; // reward for checkpoint
+      }
+    } else {
+      // check finish line (vertical)
+      const fl = track.finishLine;
+      if(rectIntersect(carRect, fl)){
+        // completed lap if nextCheckpoint == checkpoints.length
+        const now = performance.now();
+        const lapTime = now - p.lapStart;
+        p.lapStart = now;
+        p.lapsDone++;
+        p.totalTime += lapTime;
+        p.score += 50 * (p.lapsDone); // more points for laps
+        if(lapTime < p.bestLap) p.bestLap = lapTime;
+        p.nextCheckpoint = 0;
+
+        // notify game manager (check end)
+        if(p.lapsDone >= lapsToComplete){
+          // finished race for this player
+          if(!finishOrder.includes(p.name)) finishOrder.push(p.name);
+          // save record if it's among the top
+          saveRecordIfQualify(p);
+        }
+      }
+    }
+
+    // update HUD info per player
+    const speedText = `${Math.round(p.speed)} u/s`;
+    if(i===0) p1info.textContent = `${speedText} | Laps ${p.lapsDone}/${lapsToComplete} | Score ${p.score}`;
+    if(i===1) p2info.textContent = `${speedText} | Laps ${p.lapsDone}/${lapsToComplete} | Score ${p.score}`;
+  }
+
+  // race end: if all players finished
+  if(players.every(p => p.lapsDone >= lapsToComplete) && running){
+    running = false;
+    // show finish order and save top results (already saved per player)
+    setTimeout(()=> {
+      const finalText = 'Race finished!\nOrder: ' + finishOrder.join(' > ');
+      alert(finalText);
+      updateLeaderboardDisplay();
+    }, 120);
+  }
+
+  // update lap summary in panel
+  const totalLaps = Math.max(...players.map(p=>p.lapsDone));
+  lapInfoEl.textContent = `${totalLaps} / ${lapsToComplete}`;
+}
+
+/* EMP skill: slows opponents in radius */
+function activateEMP(user){
+  const radius = 140;
+  const duration = 2.2 * 1000; // ms
+  for(const p of players){
+    if(p===user) continue;
+    const d = Math.hypot(p.x - user.x, p.y - user.y);
+    if(d <= radius){
+      // apply temporary maxSpeed reduction
+      const original = p.maxSpeed;
+      p.maxSpeed *= 0.6;
+      setTimeout(()=> p.maxSpeed = original, duration);
+      p.score -= 5; // penalty for being hit
+    }
+  }
+  user.score += 15;
+}
+
+/* Save record if player's total time is good */
+function saveRecordIfQualify(player){
+  // Save best total time for finishing the race
+  const entry = { name: player.name, time: player.totalTime, laps: player.lapsDone, date: (new Date()).toISOString() };
+  saveRecord(entry);
+}
+
+/* Rendering */
+function render(){
+  // clear
+  ctx.clearRect(0,0,W,H);
+  // nice background grid / neon glow
+  drawBackground();
+
+  // draw track outer
+  drawRect(track.bounds.x, track.bounds.y, track.bounds.w, track.bounds.h, '#0b1630');
+  // inner obstacle
+  drawRect(track.inner.x, track.inner.y, track.inner.w, track.inner.h, '#071228');
+
+  // draw finish line
+  drawRect(track.finishLine.x, track.finishLine.y, track.finishLine.w, track.finishLine.h, '#ffd700');
+  // draw checkpoints (faded)
+  for(const cp of track.checkpoints) drawRect(cp.x, cp.y, cp.w, cp.h, 'rgba(150,150,255,0.08)');
+
+  // render players (ordered by y for overlap)
+  const sorted = players.slice().sort((a,b) => a.y - b.y);
+  for(const p of sorted) drawCar(p);
+
+  // HUD overlay on canvas (optional)
+  // draw best times small
+  ctx.save();
+  ctx.font = '12px monospace';
+  ctx.fillStyle = 'rgba(200,255,255,0.8)';
+  ctx.fillText('Records: top in side panel (localStorage)', 12, 18);
+  ctx.restore();
+}
+
+function drawBackground(){
+  // subtle radial gradient
+  const g = ctx.createLinearGradient(0,0,W, H);
+  g.addColorStop(0, '#021026'); g.addColorStop(1,'#03020b');
+  ctx.fillStyle = g;
+  ctx.fillRect(0,0,W,H);
+
+  // grid lines
+  ctx.save();
+  ctx.globalAlpha = 0.06; ctx.strokeStyle = '#66ccff';
+  for(let x=0;x<W;x+=28) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+  for(let y=0;y<H;y+=28) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+  ctx.restore();
+}
+
+function drawRect(x,y,w,h,color){
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
+}
+
+function drawCar(p){
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(p.angle * Math.PI/180);
+  // glow
+  ctx.shadowBlur = 20; ctx.shadowColor = p.color;
+  // body
+  ctx.fillStyle = p.color;
+  roundRect(ctx, -p.w/2, -p.h/2, p.w, p.h, 3);
+  ctx.fill();
+
+  // cockpit highlight
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  roundRect(ctx, -p.w/6, -p.h/2 + 1, p.w/3, p.h/1.5, 2); ctx.fill();
+
+  // name label
+  ctx.font = '10px sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.rotate(-p.angle * Math.PI/180);
+  ctx.fillText(p.name, -p.w/2, -p.h/2 - 6);
+  ctx.restore();
+}
+
+function roundRect(ctx,x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+
+/* Buttons */
+document.getElementById('restartBtn').addEventListener('click', ()=> { startRace(); });
+document.getElementById('resetRecords').addEventListener('click', ()=> { if(confirm('Borrar todos los records?')) clearRecords(); });
+
+/* Start initially */
+updateLeaderboardDisplay();
+startRace();
+
+</script>
+</body>
+</html>
+<!doctype html>
+<!--
+NeoVelocity (Prototipo HTML5)
+- Juego de carreras top-down (local 2 jugadores)
+- Controles:
+  Player 1: W A S D = mover, Space = boost, Q = skill (EMP)
+  Player 2: Arrow keys = mover, Enter = boost, / = skill (slash key)
+- Objetivos:
+  - Completar vueltas (lapsToComplete)
+  - Gana quien termine todas las vueltas primero
+  - Mejores tiempos guardados por pista en localStorage
+- Nota: es un prototipo para usar como base. Para añadir más jugadores, pistas o físicas, modifica el array players.
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>NeoVelocity — Prototipo</title>
+<style>
+  :root{
+    --bg:#05030a;
+    --panel:#071022cc;
+    --neon1:#33e0ff;
+    --neon2:#b85cff;
+    --accent:#00ffe1;
+    --text:#cfefff;
+    --muted:#98b3c9;
+  }
+  html,body{height:100%;margin:0;font-family:Inter,Arial,Helvetica,sans-serif;background:linear-gradient(180deg,#02020a, #050320);}
+  #container{display:grid;grid-template-columns: 1fr 340px; gap:18px; padding:18px; height:100vh; box-sizing:border-box;}
+  canvas{width:100%;height:100%;background:
+    linear-gradient(180deg, rgba(10,12,20,0.7), rgba(4,6,10,0.9));
+    display:block;border-radius:12px; box-shadow:0 8px 30px rgba(0,0,0,0.7);border:1px solid rgba(255,255,255,0.03);}
+  .panel{background:var(--panel); padding:14px; border-radius:12px; color:var(--text); box-shadow:inset 0 1px 0 rgba(255,255,255,0.02);}
+  h1{margin:4px 0 10px 0;font-size:20px;color:var(--neon1);letter-spacing:0.6px}
+  .section{margin-bottom:12px}
+  .small{font-size:13px;color:var(--muted)}
+  .hud-row{display:flex;justify-content:space-between;align-items:center;margin:6px 0;padding:8px;border-radius:8px;background:linear-gradient(90deg, rgba(255,255,255,0.01), rgba(0,0,0,0.03)); border:1px solid rgba(255,255,255,0.02)}
+  .btn{background:transparent;border:1px solid rgba(255,255,255,0.05);padding:8px 10px;border-radius:8px;color:var(--text);cursor:pointer}
+  .neon{color:var(--neon2);text-shadow:0 0 8px rgba(184,92,255,0.3)}
+  #leaderboard{white-space:pre-wrap; font-family:monospace; font-size:13px}
+  .controls{font-size:13px;color:var(--muted);line-height:1.6}
+  footer{font-size:12px;color:var(--muted);margin-top:8px}
+  .score-pill{padding:6px 8px;border-radius:999px;background:linear-gradient(90deg, rgba(255,255,255,0.02), rgba(0,0,0,0.03));border:1px solid rgba(255,255,255,0.02)}
+</style>
+</head>
+<body>
+<div id="container">
+  <canvas id="game"></canvas>
+
+  <div class="panel">
+    <h1>NeoVelocity — Prototype</h1>
+
+    <div class="section">
+      <div class="hud-row">
+        <div>
+          <div class="small">Lap</div>
+          <div id="lapInfo" class="neon">—</div>
+        </div>
+        <div>
+          <div class="small">Time (since start)</div>
+          <div id="raceTime">0.00 s</div>
+        </div>
+      </div>
+
+      <div class="hud-row">
+        <div>
+          <div class="small">Player 1</div>
+          <div id="p1info" class="neon">—</div>
+        </div>
+        <div>
+          <div class="small">Player 2</div>
+          <div id="p2info" class="neon">—</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="small">Leaderboard / Récords</div>
+      <div id="leaderboard" style="min-height:100px;margin-top:8px;background:linear-gradient(180deg,rgba(0,0,0,0.08),transparent);padding:8px;border-radius:8px"></div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button class="btn" id="restartBtn">Reiniciar carrera</button>
+        <button class="btn" id="resetRecords">Reset records</button>
+      </div>
+    </div>
+
+    <div class="section controls">
+      <div><strong>Controles</strong></div>
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <div style="flex:1">
+          <div class="small">Player 1</div>
+          W A S D — mover<br>
+          Space — boost<br>
+          Q — skill (EMP)
+        </div>
+        <div style="flex:1">
+          <div class="small">Player 2</div>
+          ← ↑ → ↓ — mover<br>
+          Enter — boost<br>
+          / — skill (EMP)
+        </div>
+      </div>
+    </div>
+
+    <footer>Prototipo — Guarda récords en tu navegador (localStorage).</footer>
+  </div>
+</div>
+
+<script>
+/* =========================
+   NeoVelocity - Prototipo JS
+   Top-down 2D racing, local
+   ========================= */
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let W, H;
+function resize(){ W = canvas.width = canvas.clientWidth * devicePixelRatio; H = canvas.height = canvas.clientHeight * devicePixelRatio; ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);}
+window.addEventListener('resize', resize);
+resize();
+
+/* --- Configuración de pista --- */
+const lapsToComplete = 3;
+const track = {
+  // simple rectangular track with inner obstacle; coordinates in screen pixels
+  bounds: { x: 40, y: 40, w: 760, h: 520 },
+  inner: { x: 220, y: 160, w: 320, h: 240 },
+  finishLine: { x: 780, y: 280, w: 6, h: 120 }, // vertical finish line at right
+  checkpoints: [
+    // we will force players to cross checkpoints in order: start->top->left->bottom->finish
+    { x: 440, y: 48, w: 160, h: 6 },  // top
+    { x: 48, y: 280, w: 6, h: 160 },  // left
+    { x: 440, y: 552, w: 160, h: 6 }  // bottom
+  ]
+};
+
+/* --- Jugadores --- */
+const players = [
+  {
+    name: 'Player 1',
+    color: '#33e0ff',
+    x: track.bounds.x + 120, y: track.bounds.y + track.bounds.h/2,
+    angle: 0,
+    w: 18, h: 10,
+    speed: 0,
+    maxSpeed: 260,
+    accel: 420,
+    brake: 520,
+    turnSpeed: 210, // degrees per second
+    controls: { forward:'KeyW', back:'KeyS', left:'KeyA', right:'KeyD', boost:'Space', skill:'KeyQ' },
+    boostReady: true, boosting:false, boostTimer:0, boostCooldown:3, boostDuration:0.35,
+    lapsDone:0, nextCheckpoint:0, lapStart:0, bestLap: Number.POSITIVE_INFINITY, totalTime:0, score:0
+  },
+  {
+    name: 'Player 2',
+    color: '#b85cff',
+    x: track.bounds.x + 80, y: track.bounds.y + track.bounds.h/2 + 40,
+    angle: 0,
+    w: 18, h: 10,
+    speed: 0,
+    maxSpeed: 260,
+    accel: 420,
+    brake: 520,
+    turnSpeed: 210,
+    controls: { forward:'ArrowUp', back:'ArrowDown', left:'ArrowLeft', right:'ArrowRight', boost:'Enter', skill:'Slash' },
+    boostReady: true, boosting:false, boostTimer:0, boostCooldown:3, boostDuration:0.35,
+    lapsDone:0, nextCheckpoint:0, lapStart:0, bestLap: Number.POSITIVE_INFINITY, totalTime:0, score:0
+  }
+];
+
+let keys = {};
+window.addEventListener('keydown', e => { keys[e.code] = true; /* treat Slash as 'Slash' code on some browsers */ if(e.key === '/') keys['Slash'] = true; });
+window.addEventListener('keyup', e => { keys[e.code] = false; if(e.key === '/') keys['Slash'] = false; });
+
+/* Race state */
+let running = false;
+let raceStartTime = 0;
+let finishOrder = [];
+let leaderboardEl = document.getElementById('leaderboard');
+const lapInfoEl = document.getElementById('lapInfo');
+const raceTimeEl = document.getElementById('raceTime');
+const p1info = document.getElementById('p1info');
+const p2info = document.getElementById('p2info');
+
+function startRace(){
+  // reset players
+  for(let i=0;i<players.length;i++){
+    const p = players[i];
+    p.lapsDone = 0;
+    p.nextCheckpoint = 0;
+    p.lapStart = performance.now();
+    p.bestLap = Number.POSITIVE_INFINITY;
+    p.totalTime = 0;
+    p.score = 0;
+    p.speed = 0;
+    p.boostReady = true;
+    p.boosting = false;
+    // position them at start line with small offset
+    p.x = track.bounds.x + 120; p.y = track.bounds.y + track.bounds.h/2 + i*28;
+    p.angle = 0;
+  }
+  finishOrder = [];
+  running = true;
+  raceStartTime = performance.now();
+  lapInfoEl.textContent = `0 / ${lapsToComplete}`;
+  updateLeaderboardDisplay();
+}
+
+/* Records (localStorage) */
+const STORAGE_KEY = 'neo_velocity_best_times_v1';
+function loadRecords(){ try{ const raw=localStorage.getItem(STORAGE_KEY); return raw? JSON.parse(raw):[]; }catch(e){return[];} }
+function saveRecord(entry){ const a=loadRecords(); a.push(entry); a.sort((x,y)=>x.time-y.time); if(a.length>10) a.length=10; localStorage.setItem(STORAGE_KEY, JSON.stringify(a)); updateLeaderboardDisplay(); }
+function clearRecords(){ localStorage.removeItem(STORAGE_KEY); updateLeaderboardDisplay(); }
+
+function updateLeaderboardDisplay(){
+  const recs = loadRecords();
+  if(recs.length===0) leaderboardEl.textContent = 'Sin records todavía. Sé el primero!';
+  else{
+    let s = 'TOP RECORDS\n';
+    for(let i=0;i<recs.length;i++){
+      const r=recs[i];
+      s += `${i+1}. ${r.name.padEnd(9, ' ')} | Time: ${ (r.time/1000).toFixed(2).padStart(6,' ') } s | Laps:${r.laps}\n`;
+    }
+    leaderboardEl.textContent = s;
+  }
+}
+
+/* Utility helpers */
+function rectIntersect(a,b){
+  return !(a.x+b.w < b.x || a.x > b.x + b.w || a.y + b.h < b.y || a.y > b.y + b.h);
+}
+
+/* Physics & gameplay loop */
+let last = performance.now();
+function loop(now){
+  const dt = Math.min(0.05, (now-last)/1000);
+  last = now;
+  update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+function update(dt){
+  if(!running) return;
+  const elapsed = performance.now() - raceStartTime;
+  raceTimeEl.textContent = (elapsed/1000).toFixed(2) + ' s';
+
+  // update players
+  for(let i=0;i<players.length;i++){
+    const p = players[i];
+
+    // controls
+    const forward = keys[p.controls.forward] ? 1 : 0;
+    const back = keys[p.controls.back] ? 1 : 0;
+    const left = keys[p.controls.left] ? 1 : 0;
+    const right = keys[p.controls.right] ? 1 : 0;
+    // acceleration/brake
+    if(forward) p.speed += p.accel * dt;
+    else if(back) p.speed -= p.brake * dt;
+    else p.speed -= p.accel * 0.6 * dt; // natural drag
+    // clamp
+    p.speed = Math.max(-60, Math.min(p.maxSpeed + (p.boosting?200:0), p.speed));
+
+    // turning (reduced when reversing)
+    const turnFactor = (p.speed < 0) ? -1 : 1;
+    if(left) p.angle -= p.turnSpeed * dt * Math.max(0.2, Math.abs(p.speed)/p.maxSpeed) * turnFactor;
+    if(right) p.angle += p.turnSpeed * dt * Math.max(0.2, Math.abs(p.speed)/p.maxSpeed) * turnFactor;
+
+    // boost activation
+    if(keys[p.controls.boost] && p.boostReady){
+      p.boosting = true; p.boostReady = false; p.boostTimer = p.boostDuration;
+    }
+    if(p.boosting){
+      p.boostTimer -= dt;
+      if(p.boostTimer <= 0){ p.boosting = false; p.boostTimer = 0; }
+    } else {
+      // cooldown tick
+      if(!p.boostReady){
+        p.boostCooldown = p.boostCooldown || 3;
+        p.boostCooldown -= dt;
+        if(p.boostCooldown <= 0){ p.boostReady = true; p.boostCooldown = 3; }
+      }
+    }
+
+    // skill (EMP) - simple area slow
+    if(keys[p.controls.skill]){
+      // one-time activation with cooldown: we'll check a flag stored
+      if(!p._skillCooldown || p._skillCooldown <= 0){
+        p._skillCooldown = 8; // seconds cooldown
+        activateEMP(p);
+      }
+    }
+    if(p._skillCooldown && p._skillCooldown > 0) p._skillCooldown -= dt;
+
+    // move
+    const rad = p.angle * Math.PI/180;
+    p.x += Math.cos(rad) * p.speed * dt;
+    p.y += Math.sin(rad) * p.speed * dt;
+
+    // Collision with track bounds (simple clamp to inner/outer)
+    // If outside outer bounds, push back inside and reduce speed
+    if(p.x < track.bounds.x) { p.x = track.bounds.x; p.speed *= 0.4; }
+    if(p.x > track.bounds.x + track.bounds.w) { p.x = track.bounds.x + track.bounds.w; p.speed *= 0.4; }
+    if(p.y < track.bounds.y) { p.y = track.bounds.y; p.speed *= 0.4; }
+    if(p.y > track.bounds.y + track.bounds.h) { p.y = track.bounds.y + track.bounds.h; p.speed *= 0.4; }
+    // avoid inner obstacle
+    const carRect = { x:p.x - p.w/2, y:p.y - p.h/2, w:p.w, h:p.h };
+    const innerRect = { x: track.inner.x, y:track.inner.y, w:track.inner.w, h:track.inner.h };
+    if(rectIntersect(carRect, innerRect)){
+      // simple repulse: push out in direction away from inner center
+      const cx = track.inner.x + track.inner.w/2, cy = track.inner.y + track.inner.h/2;
+      const dx = (p.x - cx), dy = (p.y - cy), dist = Math.hypot(dx,dy) || 1;
+      const push = 8;
+      p.x += (dx/dist) * push;
+      p.y += (dy/dist) * push;
+      p.speed *= 0.4;
+    }
+
+    // Checkpoint logic: require crossing in order
+    let cp = null;
+    if(p.nextCheckpoint < track.checkpoints.length){
+      cp = track.checkpoints[p.nextCheckpoint];
+      if(rectIntersect(carRect, cp)){
+        p.nextCheckpoint++;
+        p.score += 10; // reward for checkpoint
+      }
+    } else {
+      // check finish line (vertical)
+      const fl = track.finishLine;
+      if(rectIntersect(carRect, fl)){
+        // completed lap if nextCheckpoint == checkpoints.length
+        const now = performance.now();
+        const lapTime = now - p.lapStart;
+        p.lapStart = now;
+        p.lapsDone++;
+        p.totalTime += lapTime;
+        p.score += 50 * (p.lapsDone); // more points for laps
+        if(lapTime < p.bestLap) p.bestLap = lapTime;
+        p.nextCheckpoint = 0;
+
+        // notify game manager (check end)
+        if(p.lapsDone >= lapsToComplete){
+          // finished race for this player
+          if(!finishOrder.includes(p.name)) finishOrder.push(p.name);
+          // save record if it's among the top
+          saveRecordIfQualify(p);
+        }
+      }
+    }
+
+    // update HUD info per player
+    const speedText = `${Math.round(p.speed)} u/s`;
+    if(i===0) p1info.textContent = `${speedText} | Laps ${p.lapsDone}/${lapsToComplete} | Score ${p.score}`;
+    if(i===1) p2info.textContent = `${speedText} | Laps ${p.lapsDone}/${lapsToComplete} | Score ${p.score}`;
+  }
+
+  // race end: if all players finished
+  if(players.every(p => p.lapsDone >= lapsToComplete) && running){
+    running = false;
+    // show finish order and save top results (already saved per player)
+    setTimeout(()=> {
+      const finalText = 'Race finished!\nOrder: ' + finishOrder.join(' > ');
+      alert(finalText);
+      updateLeaderboardDisplay();
+    }, 120);
+  }
+
+  // update lap summary in panel
+  const totalLaps = Math.max(...players.map(p=>p.lapsDone));
+  lapInfoEl.textContent = `${totalLaps} / ${lapsToComplete}`;
+}
+
+/* EMP skill: slows opponents in radius */
+function activateEMP(user){
+  const radius = 140;
+  const duration = 2.2 * 1000; // ms
+  for(const p of players){
+    if(p===user) continue;
+    const d = Math.hypot(p.x - user.x, p.y - user.y);
+    if(d <= radius){
+      // apply temporary maxSpeed reduction
+      const original = p.maxSpeed;
+      p.maxSpeed *= 0.6;
+      setTimeout(()=> p.maxSpeed = original, duration);
+      p.score -= 5; // penalty for being hit
+    }
+  }
+  user.score += 15;
+}
+
+/* Save record if player's total time is good */
+function saveRecordIfQualify(player){
+  // Save best total time for finishing the race
+  const entry = { name: player.name, time: player.totalTime, laps: player.lapsDone, date: (new Date()).toISOString() };
+  saveRecord(entry);
+}
+
+/* Rendering */
+function render(){
+  // clear
+  ctx.clearRect(0,0,W,H);
+  // nice background grid / neon glow
+  drawBackground();
+
+  // draw track outer
+  drawRect(track.bounds.x, track.bounds.y, track.bounds.w, track.bounds.h, '#0b1630');
+  // inner obstacle
+  drawRect(track.inner.x, track.inner.y, track.inner.w, track.inner.h, '#071228');
+
+  // draw finish line
+  drawRect(track.finishLine.x, track.finishLine.y, track.finishLine.w, track.finishLine.h, '#ffd700');
+  // draw checkpoints (faded)
+  for(const cp of track.checkpoints) drawRect(cp.x, cp.y, cp.w, cp.h, 'rgba(150,150,255,0.08)');
+
+  // render players (ordered by y for overlap)
+  const sorted = players.slice().sort((a,b) => a.y - b.y);
+  for(const p of sorted) drawCar(p);
+
+  // HUD overlay on canvas (optional)
+  // draw best times small
+  ctx.save();
+  ctx.font = '12px monospace';
+  ctx.fillStyle = 'rgba(200,255,255,0.8)';
+  ctx.fillText('Records: top in side panel (localStorage)', 12, 18);
+  ctx.restore();
+}
+
+function drawBackground(){
+  // subtle radial gradient
+  const g = ctx.createLinearGradient(0,0,W, H);
+  g.addColorStop(0, '#021026'); g.addColorStop(1,'#03020b');
+  ctx.fillStyle = g;
+  ctx.fillRect(0,0,W,H);
+
+  // grid lines
+  ctx.save();
+  ctx.globalAlpha = 0.06; ctx.strokeStyle = '#66ccff';
+  for(let x=0;x<W;x+=28) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+  for(let y=0;y<H;y+=28) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+  ctx.restore();
+}
+
+function drawRect(x,y,w,h,color){
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
+}
+
+function drawCar(p){
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(p.angle * Math.PI/180);
+  // glow
+  ctx.shadowBlur = 20; ctx.shadowColor = p.color;
+  // body
+  ctx.fillStyle = p.color;
+  roundRect(ctx, -p.w/2, -p.h/2, p.w, p.h, 3);
+  ctx.fill();
+
+  // cockpit highlight
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  roundRect(ctx, -p.w/6, -p.h/2 + 1, p.w/3, p.h/1.5, 2); ctx.fill();
+
+  // name label
+  ctx.font = '10px sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.rotate(-p.angle * Math.PI/180);
+  ctx.fillText(p.name, -p.w/2, -p.h/2 - 6);
+  ctx.restore();
+}
+
+function roundRect(ctx,x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+
+/* Buttons */
+document.getElementById('restartBtn').addEventListener('click', ()=> { startRace(); });
+document.getElementById('resetRecords').addEventListener('click', ()=> { if(confirm('Borrar todos los records?')) clearRecords(); });
+
+/* Start initially */
+updateLeaderboardDisplay();
+startRace();
+
+</script>
+</body>
+</html>
+<!doctype html>
+<!--
+NeoVelocity (Prototipo HTML5)
+- Juego de carreras top-down (local 2 jugadores)
+- Controles:
+  Player 1: W A S D = mover, Space = boost, Q = skill (EMP)
+  Player 2: Arrow keys = mover, Enter = boost, / = skill (slash key)
+- Objetivos:
+  - Completar vueltas (lapsToComplete)
+  - Gana quien termine todas las vueltas primero
+  - Mejores tiempos guardados por pista en localStorage
+- Nota: es un prototipo para usar como base. Para añadir más jugadores, pistas o físicas, modifica el array players.
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>NeoVelocity — Prototipo</title>
+<style>
+  :root{
+    --bg:#05030a;
+    --panel:#071022cc;
+    --neon1:#33e0ff;
+    --neon2:#b85cff;
+    --accent:#00ffe1;
+    --text:#cfefff;
+    --muted:#98b3c9;
+  }
+  html,body{height:100%;margin:0;font-family:Inter,Arial,Helvetica,sans-serif;background:linear-gradient(180deg,#02020a, #050320);}
+  #container{display:grid;grid-template-columns: 1fr 340px; gap:18px; padding:18px; height:100vh; box-sizing:border-box;}
+  canvas{width:100%;height:100%;background:
+    linear-gradient(180deg, rgba(10,12,20,0.7), rgba(4,6,10,0.9));
+    display:block;border-radius:12px; box-shadow:0 8px 30px rgba(0,0,0,0.7);border:1px solid rgba(255,255,255,0.03);}
+  .panel{background:var(--panel); padding:14px; border-radius:12px; color:var(--text); box-shadow:inset 0 1px 0 rgba(255,255,255,0.02);}
+  h1{margin:4px 0 10px 0;font-size:20px;color:var(--neon1);letter-spacing:0.6px}
+  .section{margin-bottom:12px}
+  .small{font-size:13px;color:var(--muted)}
+  .hud-row{display:flex;justify-content:space-between;align-items:center;margin:6px 0;padding:8px;border-radius:8px;background:linear-gradient(90deg, rgba(255,255,255,0.01), rgba(0,0,0,0.03)); border:1px solid rgba(255,255,255,0.02)}
+  .btn{background:transparent;border:1px solid rgba(255,255,255,0.05);padding:8px 10px;border-radius:8px;color:var(--text);cursor:pointer}
+  .neon{color:var(--neon2);text-shadow:0 0 8px rgba(184,92,255,0.3)}
+  #leaderboard{white-space:pre-wrap; font-family:monospace; font-size:13px}
+  .controls{font-size:13px;color:var(--muted);line-height:1.6}
+  footer{font-size:12px;color:var(--muted);margin-top:8px}
+  .score-pill{padding:6px 8px;border-radius:999px;background:linear-gradient(90deg, rgba(255,255,255,0.02), rgba(0,0,0,0.03));border:1px solid rgba(255,255,255,0.02)}
+</style>
+</head>
+<body>
+<div id="container">
+  <canvas id="game"></canvas>
+
+  <div class="panel">
+    <h1>NeoVelocity — Prototype</h1>
+
+    <div class="section">
+      <div class="hud-row">
+        <div>
+          <div class="small">Lap</div>
+          <div id="lapInfo" class="neon">—</div>
+        </div>
+        <div>
+          <div class="small">Time (since start)</div>
+          <div id="raceTime">0.00 s</div>
+        </div>
+      </div>
+
+      <div class="hud-row">
+        <div>
+          <div class="small">Player 1</div>
+          <div id="p1info" class="neon">—</div>
+        </div>
+        <div>
+          <div class="small">Player 2</div>
+          <div id="p2info" class="neon">—</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="small">Leaderboard / Récords</div>
+      <div id="leaderboard" style="min-height:100px;margin-top:8px;background:linear-gradient(180deg,rgba(0,0,0,0.08),transparent);padding:8px;border-radius:8px"></div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button class="btn" id="restartBtn">Reiniciar carrera</button>
+        <button class="btn" id="resetRecords">Reset records</button>
+      </div>
+    </div>
+
+    <div class="section controls">
+      <div><strong>Controles</strong></div>
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <div style="flex:1">
+          <div class="small">Player 1</div>
+          W A S D — mover<br>
+          Space — boost<br>
+          Q — skill (EMP)
+        </div>
+        <div style="flex:1">
+          <div class="small">Player 2</div>
+          ← ↑ → ↓ — mover<br>
+          Enter — boost<br>
+          / — skill (EMP)
+        </div>
+      </div>
+    </div>
+
+    <footer>Prototipo — Guarda récords en tu navegador (localStorage).</footer>
+  </div>
+</div>
+
+<script>
+/* =========================
+   NeoVelocity - Prototipo JS
+   Top-down 2D racing, local
+   ========================= */
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let W, H;
+function resize(){ W = canvas.width = canvas.clientWidth * devicePixelRatio; H = canvas.height = canvas.clientHeight * devicePixelRatio; ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);}
+window.addEventListener('resize', resize);
+resize();
+
+/* --- Configuración de pista --- */
+const lapsToComplete = 3;
+const track = {
+  // simple rectangular track with inner obstacle; coordinates in screen pixels
+  bounds: { x: 40, y: 40, w: 760, h: 520 },
+  inner: { x: 220, y: 160, w: 320, h: 240 },
+  finishLine: { x: 780, y: 280, w: 6, h: 120 }, // vertical finish line at right
+  checkpoints: [
+    // we will force players to cross checkpoints in order: start->top->left->bottom->finish
+    { x: 440, y: 48, w: 160, h: 6 },  // top
+    { x: 48, y: 280, w: 6, h: 160 },  // left
+    { x: 440, y: 552, w: 160, h: 6 }  // bottom
+  ]
+};
+
+/* --- Jugadores --- */
+const players = [
+  {
+    name: 'Player 1',
+    color: '#33e0ff',
+    x: track.bounds.x + 120, y: track.bounds.y + track.bounds.h/2,
+    angle: 0,
+    w: 18, h: 10,
+    speed: 0,
+    maxSpeed: 260,
+    accel: 420,
+    brake: 520,
+    turnSpeed: 210, // degrees per second
+    controls: { forward:'KeyW', back:'KeyS', left:'KeyA', right:'KeyD', boost:'Space', skill:'KeyQ' },
+    boostReady: true, boosting:false, boostTimer:0, boostCooldown:3, boostDuration:0.35,
+    lapsDone:0, nextCheckpoint:0, lapStart:0, bestLap: Number.POSITIVE_INFINITY, totalTime:0, score:0
+  },
+  {
+    name: 'Player 2',
+    color: '#b85cff',
+    x: track.bounds.x + 80, y: track.bounds.y + track.bounds.h/2 + 40,
+    angle: 0,
+    w: 18, h: 10,
+    speed: 0,
+    maxSpeed: 260,
+    accel: 420,
+    brake: 520,
+    turnSpeed: 210,
+    controls: { forward:'ArrowUp', back:'ArrowDown', left:'ArrowLeft', right:'ArrowRight', boost:'Enter', skill:'Slash' },
+    boostReady: true, boosting:false, boostTimer:0, boostCooldown:3, boostDuration:0.35,
+    lapsDone:0, nextCheckpoint:0, lapStart:0, bestLap: Number.POSITIVE_INFINITY, totalTime:0, score:0
+  }
+];
+
+let keys = {};
+window.addEventListener('keydown', e => { keys[e.code] = true; /* treat Slash as 'Slash' code on some browsers */ if(e.key === '/') keys['Slash'] = true; });
+window.addEventListener('keyup', e => { keys[e.code] = false; if(e.key === '/') keys['Slash'] = false; });
+
+/* Race state */
+let running = false;
+let raceStartTime = 0;
+let finishOrder = [];
+let leaderboardEl = document.getElementById('leaderboard');
+const lapInfoEl = document.getElementById('lapInfo');
+const raceTimeEl = document.getElementById('raceTime');
+const p1info = document.getElementById('p1info');
+const p2info = document.getElementById('p2info');
+
+function startRace(){
+  // reset players
+  for(let i=0;i<players.length;i++){
+    const p = players[i];
+    p.lapsDone = 0;
+    p.nextCheckpoint = 0;
+    p.lapStart = performance.now();
+    p.bestLap = Number.POSITIVE_INFINITY;
+    p.totalTime = 0;
+    p.score = 0;
+    p.speed = 0;
+    p.boostReady = true;
+    p.boosting = false;
+    // position them at start line with small offset
+    p.x = track.bounds.x + 120; p.y = track.bounds.y + track.bounds.h/2 + i*28;
+    p.angle = 0;
+  }
+  finishOrder = [];
+  running = true;
+  raceStartTime = performance.now();
+  lapInfoEl.textContent = `0 / ${lapsToComplete}`;
+  updateLeaderboardDisplay();
+}
+
+/* Records (localStorage) */
+const STORAGE_KEY = 'neo_velocity_best_times_v1';
+function loadRecords(){ try{ const raw=localStorage.getItem(STORAGE_KEY); return raw? JSON.parse(raw):[]; }catch(e){return[];} }
+function saveRecord(entry){ const a=loadRecords(); a.push(entry); a.sort((x,y)=>x.time-y.time); if(a.length>10) a.length=10; localStorage.setItem(STORAGE_KEY, JSON.stringify(a)); updateLeaderboardDisplay(); }
+function clearRecords(){ localStorage.removeItem(STORAGE_KEY); updateLeaderboardDisplay(); }
+
+function updateLeaderboardDisplay(){
+  const recs = loadRecords();
+  if(recs.length===0) leaderboardEl.textContent = 'Sin records todavía. Sé el primero!';
+  else{
+    let s = 'TOP RECORDS\n';
+    for(let i=0;i<recs.length;i++){
+      const r=recs[i];
+      s += `${i+1}. ${r.name.padEnd(9, ' ')} | Time: ${ (r.time/1000).toFixed(2).padStart(6,' ') } s | Laps:${r.laps}\n`;
+    }
+    leaderboardEl.textContent = s;
+  }
+}
+
+/* Utility helpers */
+function rectIntersect(a,b){
+  return !(a.x+b.w < b.x || a.x > b.x + b.w || a.y + b.h < b.y || a.y > b.y + b.h);
+}
+
+/* Physics & gameplay loop */
+let last = performance.now();
+function loop(now){
+  const dt = Math.min(0.05, (now-last)/1000);
+  last = now;
+  update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+function update(dt){
+  if(!running) return;
+  const elapsed = performance.now() - raceStartTime;
+  raceTimeEl.textContent = (elapsed/1000).toFixed(2) + ' s';
+
+  // update players
+  for(let i=0;i<players.length;i++){
+    const p = players[i];
+
+    // controls
+    const forward = keys[p.controls.forward] ? 1 : 0;
+    const back = keys[p.controls.back] ? 1 : 0;
+    const left = keys[p.controls.left] ? 1 : 0;
+    const right = keys[p.controls.right] ? 1 : 0;
+    // acceleration/brake
+    if(forward) p.speed += p.accel * dt;
+    else if(back) p.speed -= p.brake * dt;
+    else p.speed -= p.accel * 0.6 * dt; // natural drag
+    // clamp
+    p.speed = Math.max(-60, Math.min(p.maxSpeed + (p.boosting?200:0), p.speed));
+
+    // turning (reduced when reversing)
+    const turnFactor = (p.speed < 0) ? -1 : 1;
+    if(left) p.angle -= p.turnSpeed * dt * Math.max(0.2, Math.abs(p.speed)/p.maxSpeed) * turnFactor;
+    if(right) p.angle += p.turnSpeed * dt * Math.max(0.2, Math.abs(p.speed)/p.maxSpeed) * turnFactor;
+
+    // boost activation
+    if(keys[p.controls.boost] && p.boostReady){
+      p.boosting = true; p.boostReady = false; p.boostTimer = p.boostDuration;
+    }
+    if(p.boosting){
+      p.boostTimer -= dt;
+      if(p.boostTimer <= 0){ p.boosting = false; p.boostTimer = 0; }
+    } else {
+      // cooldown tick
+      if(!p.boostReady){
+        p.boostCooldown = p.boostCooldown || 3;
+        p.boostCooldown -= dt;
+        if(p.boostCooldown <= 0){ p.boostReady = true; p.boostCooldown = 3; }
+      }
+    }
+
+    // skill (EMP) - simple area slow
+    if(keys[p.controls.skill]){
+      // one-time activation with cooldown: we'll check a flag stored
+      if(!p._skillCooldown || p._skillCooldown <= 0){
+        p._skillCooldown = 8; // seconds cooldown
+        activateEMP(p);
+      }
+    }
+    if(p._skillCooldown && p._skillCooldown > 0) p._skillCooldown -= dt;
+
+    // move
+    const rad = p.angle * Math.PI/180;
+    p.x += Math.cos(rad) * p.speed * dt;
+    p.y += Math.sin(rad) * p.speed * dt;
+
+    // Collision with track bounds (simple clamp to inner/outer)
+    // If outside outer bounds, push back inside and reduce speed
+    if(p.x < track.bounds.x) { p.x = track.bounds.x; p.speed *= 0.4; }
+    if(p.x > track.bounds.x + track.bounds.w) { p.x = track.bounds.x + track.bounds.w; p.speed *= 0.4; }
+    if(p.y < track.bounds.y) { p.y = track.bounds.y; p.speed *= 0.4; }
+    if(p.y > track.bounds.y + track.bounds.h) { p.y = track.bounds.y + track.bounds.h; p.speed *= 0.4; }
+    // avoid inner obstacle
+    const carRect = { x:p.x - p.w/2, y:p.y - p.h/2, w:p.w, h:p.h };
+    const innerRect = { x: track.inner.x, y:track.inner.y, w:track.inner.w, h:track.inner.h };
+    if(rectIntersect(carRect, innerRect)){
+      // simple repulse: push out in direction away from inner center
+      const cx = track.inner.x + track.inner.w/2, cy = track.inner.y + track.inner.h/2;
+      const dx = (p.x - cx), dy = (p.y - cy), dist = Math.hypot(dx,dy) || 1;
+      const push = 8;
+      p.x += (dx/dist) * push;
+      p.y += (dy/dist) * push;
+      p.speed *= 0.4;
+    }
+
+    // Checkpoint logic: require crossing in order
+    let cp = null;
+    if(p.nextCheckpoint < track.checkpoints.length){
+      cp = track.checkpoints[p.nextCheckpoint];
+      if(rectIntersect(carRect, cp)){
+        p.nextCheckpoint++;
+        p.score += 10; // reward for checkpoint
+      }
+    } else {
+      // check finish line (vertical)
+      const fl = track.finishLine;
+      if(rectIntersect(carRect, fl)){
+        // completed lap if nextCheckpoint == checkpoints.length
+        const now = performance.now();
+        const lapTime = now - p.lapStart;
+        p.lapStart = now;
+        p.lapsDone++;
+        p.totalTime += lapTime;
+        p.score += 50 * (p.lapsDone); // more points for laps
+        if(lapTime < p.bestLap) p.bestLap = lapTime;
+        p.nextCheckpoint = 0;
+
+        // notify game manager (check end)
+        if(p.lapsDone >= lapsToComplete){
+          // finished race for this player
+          if(!finishOrder.includes(p.name)) finishOrder.push(p.name);
+          // save record if it's among the top
+          saveRecordIfQualify(p);
+        }
+      }
+    }
+
+    // update HUD info per player
+    const speedText = `${Math.round(p.speed)} u/s`;
+    if(i===0) p1info.textContent = `${speedText} | Laps ${p.lapsDone}/${lapsToComplete} | Score ${p.score}`;
+    if(i===1) p2info.textContent = `${speedText} | Laps ${p.lapsDone}/${lapsToComplete} | Score ${p.score}`;
+  }
+
+  // race end: if all players finished
+  if(players.every(p => p.lapsDone >= lapsToComplete) && running){
+    running = false;
+    // show finish order and save top results (already saved per player)
+    setTimeout(()=> {
+      const finalText = 'Race finished!\nOrder: ' + finishOrder.join(' > ');
+      alert(finalText);
+      updateLeaderboardDisplay();
+    }, 120);
+  }
+
+  // update lap summary in panel
+  const totalLaps = Math.max(...players.map(p=>p.lapsDone));
+  lapInfoEl.textContent = `${totalLaps} / ${lapsToComplete}`;
+}
+
+/* EMP skill: slows opponents in radius */
+function activateEMP(user){
+  const radius = 140;
+  const duration = 2.2 * 1000; // ms
+  for(const p of players){
+    if(p===user) continue;
+    const d = Math.hypot(p.x - user.x, p.y - user.y);
+    if(d <= radius){
+      // apply temporary maxSpeed reduction
+      const original = p.maxSpeed;
+      p.maxSpeed *= 0.6;
+      setTimeout(()=> p.maxSpeed = original, duration);
+      p.score -= 5; // penalty for being hit
+    }
+  }
+  user.score += 15;
+}
+
+/* Save record if player's total time is good */
+function saveRecordIfQualify(player){
+  // Save best total time for finishing the race
+  const entry = { name: player.name, time: player.totalTime, laps: player.lapsDone, date: (new Date()).toISOString() };
+  saveRecord(entry);
+}
+
+/* Rendering */
+function render(){
+  // clear
+  ctx.clearRect(0,0,W,H);
+  // nice background grid / neon glow
+  drawBackground();
+
+  // draw track outer
+  drawRect(track.bounds.x, track.bounds.y, track.bounds.w, track.bounds.h, '#0b1630');
+  // inner obstacle
+  drawRect(track.inner.x, track.inner.y, track.inner.w, track.inner.h, '#071228');
+
+  // draw finish line
+  drawRect(track.finishLine.x, track.finishLine.y, track.finishLine.w, track.finishLine.h, '#ffd700');
+  // draw checkpoints (faded)
+  for(const cp of track.checkpoints) drawRect(cp.x, cp.y, cp.w, cp.h, 'rgba(150,150,255,0.08)');
+
+  // render players (ordered by y for overlap)
+  const sorted = players.slice().sort((a,b) => a.y - b.y);
+  for(const p of sorted) drawCar(p);
+
+  // HUD overlay on canvas (optional)
+  // draw best times small
+  ctx.save();
+  ctx.font = '12px monospace';
+  ctx.fillStyle = 'rgba(200,255,255,0.8)';
+  ctx.fillText('Records: top in side panel (localStorage)', 12, 18);
+  ctx.restore();
+}
+
+function drawBackground(){
+  // subtle radial gradient
+  const g = ctx.createLinearGradient(0,0,W, H);
+  g.addColorStop(0, '#021026'); g.addColorStop(1,'#03020b');
+  ctx.fillStyle = g;
+  ctx.fillRect(0,0,W,H);
+
+  // grid lines
+  ctx.save();
+  ctx.globalAlpha = 0.06; ctx.strokeStyle = '#66ccff';
+  for(let x=0;x<W;x+=28) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+  for(let y=0;y<H;y+=28) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+  ctx.restore();
+}
+
+function drawRect(x,y,w,h,color){
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
+}
+
+function drawCar(p){
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(p.angle * Math.PI/180);
+  // glow
+  ctx.shadowBlur = 20; ctx.shadowColor = p.color;
+  // body
+  ctx.fillStyle = p.color;
+  roundRect(ctx, -p.w/2, -p.h/2, p.w, p.h, 3);
+  ctx.fill();
+
+  // cockpit highlight
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  roundRect(ctx, -p.w/6, -p.h/2 + 1, p.w/3, p.h/1.5, 2); ctx.fill();
+
+  // name label
+  ctx.font = '10px sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.rotate(-p.angle * Math.PI/180);
+  ctx.fillText(p.name, -p.w/2, -p.h/2 - 6);
+  ctx.restore();
+}
+
+function roundRect(ctx,x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+
+/* Buttons */
+document.getElementById('restartBtn').addEventListener('click', ()=> { startRace(); });
+document.getElementById('resetRecords').addEventListener('click', ()=> { if(confirm('Borrar todos los records?')) clearRecords(); });
+
+/* Start initially */
+updateLeaderboardDisplay();
+startRace();
+
+</script>
+</body>
+</html>
